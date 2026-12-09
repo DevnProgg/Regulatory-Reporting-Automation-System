@@ -1,269 +1,383 @@
-import React, { useState } from 'react';
-import { BarChart, Bar, LineChart, Line, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
-import { FileText, CheckCircle, Clock, TrendingUp, Download, Filter } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { AlertCircle, CheckCircle2, Download, Play, RefreshCw, ShieldAlert } from 'lucide-react';
+import { Bar, BarChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 
-interface MetricCardProps {
-  title: string;
-  value: string | number;
-  change: string;
-  icon: React.ReactNode;
-  trend: 'up' | 'down' | 'neutral';
+type Metric = { value: number | string; unit: string };
+type DashboardPayload = {
+  snapshotId?: number;
+  snapshotDate?: string;
+  calculationType?: string;
+  status?: string;
+  calculatedAt?: string;
+  snapshotCount?: number;
+  message?: string;
+  metrics: Record<string, Metric>;
+};
+type Snapshot = { snapshotId: number; snapshotDate: string; calculationType: string; status: string; createdAt?: string; calculatedAt?: string };
+
+const API = import.meta.env.VITE_API_URL || '/api/regulatory';
+const ENGINE = import.meta.env.VITE_ENGINE_URL || '/api/engine';
+
+const money = (v: unknown) => {
+  const n = Number(v ?? 0);
+  return `M ${n.toLocaleString('en-LS', { maximumFractionDigits: 2 })}`; // LSL (Maloti)
+};
+const pct = (v: unknown) => `${Number(v ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
+const num = (v: unknown) => Number(v ?? 0);
+
+function metric(metrics: Record<string, Metric>, code: string) {
+  return metrics[code]?.value ?? 0;
 }
 
-const MetricCard: React.FC<MetricCardProps> = ({ title, value, change, icon, trend }) => {
-  const trendColor = trend === 'up' ? 'text-green-600' : trend === 'down' ? 'text-red-600' : 'text-gray-600';
-  
-  return (
-    <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6 hover:shadow-md transition-shadow">
-      <div className="flex items-start justify-between">
-        <div className="flex-1">
-          <p className="text-sm font-medium text-gray-600 mb-1">{title}</p>
-          <p className="text-2xl font-bold text-gray-900 mb-2">{value}</p>
-          <p className={`text-sm font-medium ${trendColor}`}>{change}</p>
-        </div>
-        <div className="bg-blue-50 p-3 rounded-lg">
-          {icon}
-        </div>
-      </div>
-    </div>
-  );
-};
+function downloadBlob(name: string, content: string, type: string) {
+  const blob = new Blob([content], { type });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
-const Dashboard: React.FC = () => {
-  const [selectedPeriod, setSelectedPeriod] = useState('month');
-  
-  // Placeholder data for submission trends
-  const submissionData = [
-    { month: 'Jan', submitted: 45, pending: 8, rejected: 2 },
-    { month: 'Feb', submitted: 52, pending: 6, rejected: 1 },
-    { month: 'Mar', submitted: 49, pending: 10, rejected: 3 },
-    { month: 'Apr', submitted: 58, pending: 7, rejected: 2 },
-    { month: 'May', submitted: 61, pending: 9, rejected: 1 },
-    { month: 'Jun', submitted: 55, pending: 5, rejected: 2 }
-  ];
+export default function Dashboard() {
+  const [data, setData] = useState<DashboardPayload | null>(null);
+  const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [type, setType] = useState<'BI_WEEKLY' | 'MONTHLY' | 'ANNUAL'>('MONTHLY');
 
-  // Placeholder data for report types distribution
-  const reportTypeData = [
-    { name: 'AML/CTF', value: 35, color: '#2563eb' },
-    { name: 'Basel III', value: 28, color: '#7c3aed' },
-    { name: 'FINRA', value: 22, color: '#0891b2' },
-    { name: 'MiFID II', value: 15, color: '#059669' }
-  ];
-
-  // Placeholder data for compliance timeline
-  const complianceData = [
-    { week: 'W1', score: 94 },
-    { week: 'W2', score: 96 },
-    { week: 'W3', score: 93 },
-    { week: 'W4', score: 97 },
-    { week: 'W5', score: 98 },
-    { week: 'W6', score: 95 }
-  ];
-
-  const recentReports = [
-    { id: 'REP-2024-1547', type: 'AML/CTF Report', status: 'Submitted', date: '2024-01-24', regulator: 'FinCEN' },
-    { id: 'REP-2024-1546', type: 'Basel III Capital', status: 'Approved', date: '2024-01-23', regulator: 'Federal Reserve' },
-    { id: 'REP-2024-1545', type: 'FINRA Rule 4524', status: 'In Review', date: '2024-01-22', regulator: 'FINRA' },
-    { id: 'REP-2024-1544', type: 'MiFID II Transaction', status: 'Submitted', date: '2024-01-21', regulator: 'ESMA' },
-    { id: 'REP-2024-1543', type: 'Liquidity Coverage', status: 'Pending', date: '2024-01-20', regulator: 'OCC' }
-  ];
-
-  const getStatusColor = (status: string): string => {
-    switch (status) {
-      case 'Approved': return 'bg-green-100 text-green-800';
-      case 'Submitted': return 'bg-blue-100 text-blue-800';
-      case 'In Review': return 'bg-yellow-100 text-yellow-800';
-      case 'Pending': return 'bg-gray-100 text-gray-800';
-      default: return 'bg-gray-100 text-gray-800';
+  async function load() {
+    setLoading(true);
+    setError(null);
+    try {
+      const [dRes, sRes] = await Promise.all([
+        fetch(`${API}/dashboard`),
+        fetch(`${API}/snapshots`),
+      ]);
+      if (!dRes.ok) throw new Error(`Dashboard request failed (${dRes.status})`);
+      if (!sRes.ok) throw new Error(`Snapshots request failed (${sRes.status})`);
+      setData(await dRes.json());
+      setSnapshots(await sRes.json());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to load data');
+    } finally {
+      setLoading(false);
     }
-  };
+  }
+
+  useEffect(() => { load(); }, []);
+
+  async function runCalculation() {
+    setRunning(true);
+    setError(null);
+    try {
+      const res = await fetch(`${API}/calculate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ snapshotDate: date, calculationType: type, initiatedBy: 'dashboard' }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || body.status === 'ERROR') throw new Error(body.message || `Calculation failed (${res.status})`);
+      // Poll a few times for the batch to finish.
+      for (let i = 0; i < 8; i++) {
+        await new Promise(r => setTimeout(r, 2000));
+        await load();
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to trigger calculation');
+    } finally {
+      setRunning(false);
+    }
+  }
+
+  const metrics = data?.metrics || {};
+  const car = num(metric(metrics, 'CAR'));
+  const cet1 = num(metric(metrics, 'CET1_RATIO'));
+  const tier1 = num(metric(metrics, 'TIER1_RATIO'));
+  const lcr = num(metric(metrics, 'LCR'));
+  const nplRatio = num(metric(metrics, 'NPL_RATIO'));
+  const nplAmount = num(metric(metrics, 'NPL_AMOUNT'));
+  const totalLoans = num(metric(metrics, 'TOTAL_LOANS'));
+  const totalRwa = num(metric(metrics, 'TOTAL_RWA'));
+  const totalCapital = num(metric(metrics, 'TOTAL_CAPITAL'));
+  const ecl = num(metric(metrics, 'TOTAL_ECL'));
+  const coverage = num(metric(metrics, 'NPL_COVERAGE_RATIO'));
+  const hqla = num(metric(metrics, 'HQLA_TOTAL'));
+  const netOutflows = num(metric(metrics, 'NET_CASH_OUTFLOWS'));
+
+  const compliance = [
+    { name: 'CAR', value: car, minimum: 15, pass: car >= 15 },
+    { name: 'Tier 1', value: tier1, minimum: 10, pass: tier1 >= 10 },
+    { name: 'CET1', value: cet1, minimum: 8, pass: cet1 >= 8 },
+    { name: 'LCR', value: lcr, minimum: 100, pass: lcr >= 100 },
+  ];
+
+  const nplBreakdown = [
+    { name: 'Substandard', value: num(metric(metrics, 'SUBSTANDARD_AMOUNT')) },
+    { name: 'Doubtful', value: num(metric(metrics, 'DOUBTFUL_AMOUNT')) },
+    { name: 'Loss', value: num(metric(metrics, 'LOSS_AMOUNT')) },
+    { name: 'Performing', value: Math.max(totalLoans - nplAmount, 0) },
+  ];
+  const colors = ['#b45309', '#dc2626', '#7f1d1d', '#0f766e'];
+
+  const capitalStack = [
+    { name: 'CET1', value: num(metric(metrics, 'CET1_CAPITAL')) },
+    { name: 'Tier 1 extra', value: Math.max(num(metric(metrics, 'TIER1_CAPITAL')) - num(metric(metrics, 'CET1_CAPITAL')), 0) },
+    { name: 'Tier 2', value: Math.max(totalCapital - num(metric(metrics, 'TIER1_CAPITAL')), 0) },
+  ];
+
+  const reportRows = useMemo(() => ([
+    ['Snapshot ID', data?.snapshotId ?? ''],
+    ['Snapshot Date', data?.snapshotDate ?? ''],
+    ['Calculation Type', data?.calculationType ?? ''],
+    ['Status', data?.status ?? ''],
+    ['Total Loans (LSL)', totalLoans.toFixed(2)],
+    ['Total RWA (LSL)', totalRwa.toFixed(2)],
+    ['Total Capital (LSL)', totalCapital.toFixed(2)],
+    ['CAR (%)', car.toFixed(2)],
+    ['CET1 Ratio (%)', cet1.toFixed(2)],
+    ['Tier 1 Ratio (%)', tier1.toFixed(2)],
+    ['LCR (%)', lcr.toFixed(2)],
+    ['HQLA (LSL)', hqla.toFixed(2)],
+    ['Net Cash Outflows 30d (LSL)', netOutflows.toFixed(2)],
+    ['NPL Ratio (%)', nplRatio.toFixed(2)],
+    ['NPL Amount (LSL)', nplAmount.toFixed(2)],
+    ['Total ECL (LSL)', ecl.toFixed(2)],
+    ['NPL Coverage (%)', coverage.toFixed(2)],
+  ]), [data, totalLoans, totalRwa, totalCapital, car, cet1, tier1, lcr, hqla, netOutflows, nplRatio, nplAmount, ecl, coverage]);
+
+  function exportCsv() {
+    const header = 'metric,value\n';
+    const body = reportRows.map(r => `"${r[0]}","${r[1]}"`).join('\n');
+    downloadBlob(`cbl-regulatory-report-${data?.snapshotDate ?? 'latest'}.csv`, header + body, 'text/csv;charset=utf-8');
+  }
+
+  function exportXml() {
+    const lines = reportRows.map(([k, v]) => `  <metric name="${String(k).replace(/[^a-zA-Z0-9 ]/g, '')}">${v}</metric>`).join('\n');
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<RegulatoryReport jurisdiction="Lesotho" regulator="Central Bank of Lesotho" currency="LSL">\n${lines}\n</RegulatoryReport>`;
+    downloadBlob(`cbl-regulatory-report-${data?.snapshotDate ?? 'latest'}.xml`, xml, 'application/xml');
+  }
+
+  function exportPdf() {
+    // Browser print gives a real PDF without adding a heavy dependency.
+    window.print();
+  }
+
+  const hasData = !!data?.snapshotId;
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      {/* Header */}
-      <header className="bg-white border-b border-gray-200 shadow-sm">
-        <div className="max-w-7xl mx-auto px-6 py-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h1 className="text-2xl font-bold text-gray-900">Regulatory Reporting Analytics</h1>
-              <p className="text-sm text-gray-600 mt-1">Real-time compliance monitoring and reporting dashboard</p>
-            </div>
-            <div className="flex items-center gap-3">
-              <button className="flex items-center gap-2 px-4 py-2 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 transition-colors">
-                <Filter size={16} />
-                Filter
-              </button>
-              <button className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 transition-colors">
-                <Download size={16} />
-                Export Report
-              </button>
-            </div>
+    <div className="min-h-screen bg-slate-50 text-slate-900">
+      <header className="border-b bg-white">
+        <div className="mx-auto max-w-7xl px-6 py-5 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="text-xs font-semibold tracking-wide text-teal-800 uppercase">Lesotho Banking Supervision</p>
+            <h1 className="text-2xl font-bold">Regulatory Reporting Automation System</h1>
+            <p className="text-sm text-slate-600 mt-1">Basel III / CBL-aligned capital, liquidity, credit quality and IFRS 9 provisioning (LSL).</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button onClick={load} className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-slate-50">
+              <RefreshCw size={16} /> Refresh
+            </button>
+            <button onClick={exportCsv} className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-slate-50"><Download size={16} />CSV</button>
+            <button onClick={exportXml} className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-slate-50"><Download size={16} />XML</button>
+            <button onClick={exportPdf} className="inline-flex items-center gap-2 rounded-md bg-teal-800 px-3 py-2 text-sm font-medium text-white hover:bg-teal-900"><Download size={16} />PDF</button>
           </div>
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-6 py-8">
-        {/* Metrics Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-          <MetricCard
-            title="Total Reports Submitted"
-            value="324"
-            change="+12% from last month"
-            icon={<FileText className="text-blue-600" size={24} />}
-            trend="up"
-          />
-          <MetricCard
-            title="Compliance Rate"
-            value="97.8%"
-            change="+2.1% from last month"
-            icon={<CheckCircle className="text-green-600" size={24} />}
-            trend="up"
-          />
-          <MetricCard
-            title="Pending Reviews"
-            value="23"
-            change="-5 from last week"
-            icon={<Clock className="text-yellow-600" size={24} />}
-            trend="down"
-          />
-          <MetricCard
-            title="Avg. Processing Time"
-            value="2.4 days"
-            change="-0.3 days improved"
-            icon={<TrendingUp className="text-purple-600" size={24} />}
-            trend="down"
-          />
-        </div>
+      <main className="mx-auto max-w-7xl px-6 py-6 space-y-6">
+        <section className="rounded-lg border bg-white p-4 flex flex-wrap items-end gap-4">
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">Snapshot date</label>
+            <input type="date" value={date} onChange={e => setDate(e.target.value)} className="rounded-md border px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">Calculation type</label>
+            <select value={type} onChange={e => setType(e.target.value as typeof type)} className="rounded-md border px-3 py-2 text-sm">
+              <option value="BI_WEEKLY">Bi-weekly</option>
+              <option value="MONTHLY">Monthly</option>
+              <option value="ANNUAL">Annual</option>
+            </select>
+          </div>
+          <button onClick={runCalculation} disabled={running} className="inline-flex items-center gap-2 rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60">
+            <Play size={16} /> {running ? 'Running calculation…' : 'Run calculation'}
+          </button>
+          <div className="ml-auto text-sm text-slate-600">
+            {hasData ? (
+              <span>Latest snapshot: <span className="font-medium text-slate-900">#{data?.snapshotId}</span> · {data?.snapshotDate} · {data?.calculationType} · <span className="font-medium">{data?.status}</span></span>
+            ) : <span>No calculated snapshot yet.</span>}
+          </div>
+        </section>
 
-        {/* Charts Row */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-          {/* Submission Trends */}
-          <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
-            <div className="flex items-center justify-between mb-6">
-              <h2 className="text-lg font-semibold text-gray-900">Submission Trends</h2>
-              <select 
-                value={selectedPeriod}
-                onChange={(e) => setSelectedPeriod(e.target.value)}
-                className="px-3 py-1.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-              >
-                <option value="week">Last Week</option>
-                <option value="month">Last Month</option>
-                <option value="quarter">Last Quarter</option>
-              </select>
+        {error && (
+          <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 flex items-center gap-2">
+            <AlertCircle size={16} /> {error}
+            <span className="text-red-600 ml-2">Check that Core API ({API}) and Calculation Engine ({ENGINE}) are running.</span>
+          </div>
+        )}
+
+        {loading && <div className="text-sm text-slate-600">Loading dashboard…</div>}
+
+        <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+          <Card title="Capital Adequacy (CAR)" value={pct(car)} subtitle="CBL minimum: 15.00%" ok={car >= 15} />
+          <Card title="Liquidity Coverage (LCR)" value={pct(lcr)} subtitle="CBL minimum: 100.00%" ok={lcr >= 100} />
+          <Card title="NPL Ratio" value={pct(nplRatio)} subtitle={`${money(nplAmount)} non-performing`} ok={nplRatio <= 5} warn={nplRatio > 5} />
+          <Card title="Expected Credit Loss" value={money(ecl)} subtitle={`Coverage: ${pct(coverage)}`} ok={coverage >= 100} warn={coverage < 100 && coverage > 0} />
+        </section>
+
+        <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="rounded-lg border bg-white p-5 lg:col-span-2">
+            <h2 className="font-semibold mb-1">Capital & liquidity vs CBL minimums</h2>
+            <p className="text-xs text-slate-500 mb-4">Ratios (%) compared to Central Bank of Lesotho minimum thresholds.</p>
+            <div className="h-72">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={compliance} margin={{ left: 10, right: 10, top: 10, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                  <XAxis dataKey="name" tick={{ fontSize: 12 }} />
+                  <YAxis tick={{ fontSize: 12 }} />
+                  <Tooltip formatter={(v) => `${Number(v ?? 0).toFixed(2)}%`} />
+                  <Bar dataKey="value" name="Actual" fill="#0f766e" radius={[4,4,0,0]} />
+                  <Bar dataKey="minimum" name="CBL minimum" fill="#cbd5e1" radius={[4,4,0,0]} />
+                </BarChart>
+              </ResponsiveContainer>
             </div>
-            <ResponsiveContainer width="100%" height={280}>
-              <BarChart data={submissionData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-                <XAxis dataKey="month" tick={{ fontSize: 12 }} stroke="#6b7280" />
-                <YAxis tick={{ fontSize: 12 }} stroke="#6b7280" />
-                <Tooltip 
-                  contentStyle={{ backgroundColor: '#fff', border: '1px solid #e5e7eb', borderRadius: '8px' }}
-                />
-                <Legend wrapperStyle={{ fontSize: '12px' }} />
-                <Bar dataKey="submitted" fill="#2563eb" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="pending" fill="#f59e0b" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="rejected" fill="#ef4444" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
           </div>
 
-          {/* Report Type Distribution */}
-          <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
-            <h2 className="text-lg font-semibold text-gray-900 mb-6">Report Type Distribution</h2>
-            <div className="flex items-center justify-center">
-              <ResponsiveContainer width="100%" height={280}>
+          <div className="rounded-lg border bg-white p-5">
+            <h2 className="font-semibold mb-1">Loan portfolio quality</h2>
+            <p className="text-xs text-slate-500 mb-4">Exposure by classification (LSL).</p>
+            <div className="h-56">
+              <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
-                  <Pie
-                    data={reportTypeData}
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={60}
-                    outerRadius={100}
-                    paddingAngle={2}
-                    dataKey="value"
-                  >
-                    {reportTypeData.map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={entry.color} />
-                    ))}
+                  <Pie data={nplBreakdown} dataKey="value" nameKey="name" innerRadius={50} outerRadius={80} paddingAngle={2}>
+                    {nplBreakdown.map((_, i) => <Cell key={i} fill={colors[i]} />)}
                   </Pie>
-                  <Tooltip 
-                    contentStyle={{ backgroundColor: '#fff', border: '1px solid #e5e7eb', borderRadius: '8px' }}
-                  />
+                  <Tooltip formatter={(v) => money(v)} />
                 </PieChart>
               </ResponsiveContainer>
             </div>
-            <div className="grid grid-cols-2 gap-3 mt-4">
-              {reportTypeData.map((item, index) => (
-                <div key={index} className="flex items-center gap-2">
-                  <div className="w-3 h-3 rounded-full" style={{ backgroundColor: item.color }}></div>
-                  <span className="text-xs text-gray-700 font-medium">{item.name}</span>
-                  <span className="text-xs text-gray-500 ml-auto">{item.value}%</span>
+            <div className="space-y-1 text-xs">
+              {nplBreakdown.map((r, i) => (
+                <div key={r.name} className="flex items-center justify-between">
+                  <span className="flex items-center gap-2"><span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: colors[i] }} />{r.name}</span>
+                  <span className="text-slate-600">{money(r.value)}</span>
                 </div>
               ))}
             </div>
           </div>
-        </div>
+        </section>
 
-        {/* Compliance Score Trend */}
-        <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6 mb-8">
-          <h2 className="text-lg font-semibold text-gray-900 mb-6">Compliance Score Trend</h2>
-          <ResponsiveContainer width="100%" height={240}>
-            <LineChart data={complianceData}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-              <XAxis dataKey="week" tick={{ fontSize: 12 }} stroke="#6b7280" />
-              <YAxis domain={[90, 100]} tick={{ fontSize: 12 }} stroke="#6b7280" />
-              <Tooltip 
-                contentStyle={{ backgroundColor: '#fff', border: '1px solid #e5e7eb', borderRadius: '8px' }}
-              />
-              <Line 
-                type="monotone" 
-                dataKey="score" 
-                stroke="#2563eb" 
-                strokeWidth={3}
-                dot={{ fill: '#2563eb', r: 5 }}
-                activeDot={{ r: 7 }}
-              />
-            </LineChart>
-          </ResponsiveContainer>
-        </div>
+        <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="rounded-lg border bg-white p-5">
+            <h2 className="font-semibold mb-1">Capital structure</h2>
+            <p className="text-xs text-slate-500 mb-4">Composition of qualifying capital (LSL). Total RWA: {money(totalRwa)}.</p>
+            <div className="h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={capitalStack} layout="vertical" margin={{ left: 20, right: 20 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                  <XAxis type="number" tickFormatter={(v) => `${(v/1_000_000).toFixed(0)}m`} />
+                  <YAxis type="category" dataKey="name" tick={{ fontSize: 12 }} width={80} />
+                  <Tooltip formatter={(v) => money(v)} />
+                  <Bar dataKey="value" fill="#1e3a5f" radius={[0,4,4,0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
 
-        {/* Recent Reports Table */}
-        <div className="bg-white rounded-lg shadow-sm border border-gray-200">
-          <div className="px-6 py-4 border-b border-gray-200">
-            <h2 className="text-lg font-semibold text-gray-900">Recent Report Submissions</h2>
+          <div className="rounded-lg border bg-white p-5">
+            <h2 className="font-semibold mb-1">Liquidity position</h2>
+            <p className="text-xs text-slate-500 mb-4">HQLA against 30-day net cash outflows (LSL).</p>
+            <div className="h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={[
+                  { name: 'HQLA', amount: hqla },
+                  { name: 'Net outflows (30d)', amount: netOutflows },
+                  { name: 'Liquidity buffer', amount: Math.max(hqla - netOutflows, 0) },
+                ]}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                  <XAxis dataKey="name" tick={{ fontSize: 12 }} />
+                  <YAxis tickFormatter={(v) => `${(v/1_000_000).toFixed(0)}m`} />
+                  <Tooltip formatter={(v) => money(v)} />
+                  <Line type="monotone" dataKey="amount" stroke="#0f766e" strokeWidth={2} dot={{ r: 4 }} />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead className="bg-gray-50 border-b border-gray-200">
-                <tr>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">Report ID</th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">Type</th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">Regulator</th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">Date</th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-200">
-                {recentReports.map((report, index) => (
-                  <tr key={index} className="hover:bg-gray-50 transition-colors">
-                    <td className="px-6 py-4 text-sm font-medium text-gray-900">{report.id}</td>
-                    <td className="px-6 py-4 text-sm text-gray-700">{report.type}</td>
-                    <td className="px-6 py-4 text-sm text-gray-700">{report.regulator}</td>
-                    <td className="px-6 py-4 text-sm text-gray-600">{report.date}</td>
-                    <td className="px-6 py-4">
-                      <span className={`inline-flex px-2.5 py-1 rounded-full text-xs font-medium ${getStatusColor(report.status)}`}>
-                        {report.status}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        </section>
+
+        <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="rounded-lg border bg-white p-5">
+            <h2 className="font-semibold mb-4">CBL compliance summary</h2>
+            <div className="space-y-3">
+              {compliance.map(item => (
+                <div key={item.name} className="flex items-center justify-between border-b pb-2 last:border-0">
+                  <div className="flex items-center gap-2">
+                    {item.pass ? <CheckCircle2 size={16} className="text-teal-700" /> : <ShieldAlert size={16} className="text-red-600" />}
+                    <span className="text-sm">{item.name}</span>
+                  </div>
+                  <div className="text-sm">
+                    <span className={item.pass ? 'text-teal-800 font-medium' : 'text-red-700 font-medium'}>{pct(item.value)}</span>
+                    <span className="text-slate-500"> / min {pct(item.minimum)}</span>
+                  </div>
+                </div>
+              ))}
+              <div className="text-xs text-slate-500 pt-2">
+                Context: Lesotho CBL minimums (CAR 15%, Tier 1 10%, CET1 8%, LCR 100%). Currency: LSL (Maloti).
+              </div>
+            </div>
           </div>
-        </div>
+
+          <div className="rounded-lg border bg-white p-5">
+            <h2 className="font-semibold mb-4">Recent snapshots</h2>
+            <div className="overflow-auto">
+              <table className="w-full text-sm">
+                <thead className="text-left text-slate-500 border-b">
+                  <tr><th className="py-2 pr-3">ID</th><th className="py-2 pr-3">Date</th><th className="py-2 pr-3">Type</th><th className="py-2">Status</th></tr>
+                </thead>
+                <tbody>
+                  {snapshots.slice(0, 8).map(s => (
+                    <tr key={s.snapshotId} className="border-b last:border-0">
+                      <td className="py-2 pr-3 font-medium">#{s.snapshotId}</td>
+                      <td className="py-2 pr-3">{s.snapshotDate}</td>
+                      <td className="py-2 pr-3">{s.calculationType}</td>
+                      <td className="py-2"><StatusBadge status={s.status} /></td>
+                    </tr>
+                  ))}
+                  {snapshots.length === 0 && <tr><td className="py-3 text-slate-500" colSpan={4}>No snapshots yet. Run the simulator, then run a calculation.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <footer className="text-xs text-slate-500 pb-4">
+          Core API: <code>{API}</code> · Engine: <code>{ENGINE}</code> · Reports export: CSV/XML/PDF (print). Built for Lesotho banking regulatory reporting.
+        </footer>
       </main>
     </div>
   );
-};
+}
 
-export default Dashboard;
+function Card({ title, value, subtitle, ok, warn }: { title: string; value: string; subtitle: string; ok?: boolean; warn?: boolean }) {
+  const tone = ok ? 'text-teal-800' : warn ? 'text-amber-700' : 'text-slate-900';
+  return (
+    <div className="rounded-lg border bg-white p-5">
+      <p className="text-sm text-slate-600">{title}</p>
+      <p className={`mt-2 text-2xl font-bold ${tone}`}>{value}</p>
+      <p className="mt-1 text-xs text-slate-500">{subtitle}</p>
+    </div>
+  );
+}
+
+function StatusBadge({ status }: { status: string }) {
+  const styles: Record<string, string> = {
+    DRAFT: 'bg-slate-100 text-slate-700',
+    VALIDATED: 'bg-blue-100 text-blue-800',
+    CALCULATED: 'bg-teal-100 text-teal-800',
+    APPROVED: 'bg-green-100 text-green-800',
+    FAILED: 'bg-red-100 text-red-800',
+  };
+  return <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${styles[status] || 'bg-slate-100 text-slate-700'}`}>{status}</span>;
+}

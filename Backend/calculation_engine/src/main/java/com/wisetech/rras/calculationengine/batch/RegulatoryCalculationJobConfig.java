@@ -7,8 +7,8 @@ import com.wisetech.rras.calculationengine.messaging.CalculationEventPublisher;
 import com.wisetech.rras.calculationengine.domain.SnapshotRun; // Assuming model package
 import com.wisetech.rras.calculationengine.repository.SnapshotRunRepository;
 import com.wisetech.rras.calculationengine.service.*;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import org.springframework.batch.core.job.parameters.JobParameters;
 import org.springframework.batch.core.step.Step;
@@ -29,9 +29,22 @@ import java.time.format.DateTimeParseException;
 import java.util.Map;
 
 @Configuration
-@Slf4j
-@RequiredArgsConstructor
 public class RegulatoryCalculationJobConfig {
+    public RegulatoryCalculationJobConfig(JobRepository jobRepository, PlatformTransactionManager transactionManager, SnapshotRunRepository snapshotRunRepository, JdbcTemplate jdbcTemplate, RWACalculationService rwaService, CARCalculationService carService, NPLCalculationService nplService, ECLCalculationService eclService, LCRCalculationService lcrService, CalculationEventPublisher eventPublisher) {
+        this.jobRepository = jobRepository;
+        this.transactionManager = transactionManager;
+        this.snapshotRunRepository = snapshotRunRepository;
+        this.jdbcTemplate = jdbcTemplate;
+        this.rwaService = rwaService;
+        this.carService = carService;
+        this.nplService = nplService;
+        this.eclService = eclService;
+        this.lcrService = lcrService;
+        this.eventPublisher = eventPublisher;
+    }
+
+
+    private static final Logger log = LoggerFactory.getLogger(RegulatoryCalculationJobConfig.class);
 
     private final JobRepository jobRepository;
     private final PlatformTransactionManager transactionManager;
@@ -114,6 +127,14 @@ public class RegulatoryCalculationJobConfig {
                     (String) jobParams.getOrDefault("initiatedBy", "SYSTEM");
 
             log.info("Creating snapshot for date: {}, type: {}", snapshotDate, calcType);
+
+            // Re-run support: remove previous snapshot for same date/type (cascade cleans derived data)
+            snapshotRunRepository.findBySnapshotDateAndCalculationType(snapshotDate, calcType)
+                    .ifPresent(existing -> {
+                        log.info("Removing existing snapshot {} for rerun", existing.getSnapshotId());
+                        snapshotRunRepository.delete(existing);
+                        snapshotRunRepository.flush();
+                    });
 
             SnapshotRun snapshot = snapshotRunRepository.save(
                     SnapshotRun.builder()

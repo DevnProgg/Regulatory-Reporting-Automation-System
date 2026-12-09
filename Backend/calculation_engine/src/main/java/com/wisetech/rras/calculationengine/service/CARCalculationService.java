@@ -8,8 +8,8 @@ import com.wisetech.rras.calculationengine.domain.RegulatoryMetric;
 import com.wisetech.rras.calculationengine.repository.CalculationAuditRepository;
 import com.wisetech.rras.calculationengine.repository.MetricComponentRepository;
 import com.wisetech.rras.calculationengine.repository.RegulatoryMetricRepository;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -34,9 +34,17 @@ import java.util.Map;
  * - Minimum CET1: 8% (vs Basel III 7%)
  */
 @Service
-@Slf4j
-@RequiredArgsConstructor
 public class CARCalculationService {
+    public CARCalculationService(MetricComponentRepository metricComponentRepository, RegulatoryMetricRepository regulatoryMetricRepository, CalculationAuditRepository auditRepository, JdbcTemplate jdbcTemplate, ObjectMapper objectMapper) {
+        this.metricComponentRepository = metricComponentRepository;
+        this.regulatoryMetricRepository = regulatoryMetricRepository;
+        this.auditRepository = auditRepository;
+        this.jdbcTemplate = jdbcTemplate;
+        this.objectMapper = objectMapper;
+    }
+
+
+    private static final Logger log = LoggerFactory.getLogger(CARCalculationService.class);
 
     private final MetricComponentRepository metricComponentRepository;
     private final RegulatoryMetricRepository regulatoryMetricRepository;

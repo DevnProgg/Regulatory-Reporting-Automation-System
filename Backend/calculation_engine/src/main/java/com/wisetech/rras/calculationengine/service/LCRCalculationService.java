@@ -5,8 +5,8 @@ import com.wisetech.rras.calculationengine.domain.CalculationAudit;
 import com.wisetech.rras.calculationengine.domain.RegulatoryMetric;
 import com.wisetech.rras.calculationengine.repository.CalculationAuditRepository;
 import com.wisetech.rras.calculationengine.repository.RegulatoryMetricRepository;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -26,9 +26,16 @@ import java.util.Map;
  * Lesotho CBL Requirement: Minimum LCR = 100%
  */
 @Service
-@Slf4j
-@RequiredArgsConstructor
 public class LCRCalculationService {
+    public LCRCalculationService(RegulatoryMetricRepository regulatoryMetricRepository, CalculationAuditRepository auditRepository, JdbcTemplate jdbcTemplate, ObjectMapper objectMapper) {
+        this.regulatoryMetricRepository = regulatoryMetricRepository;
+        this.auditRepository = auditRepository;
+        this.jdbcTemplate = jdbcTemplate;
+        this.objectMapper = objectMapper;
+    }
+
+
+    private static final Logger log = LoggerFactory.getLogger(LCRCalculationService.class);
 
     private final RegulatoryMetricRepository regulatoryMetricRepository;
     private final CalculationAuditRepository auditRepository;
@@ -90,11 +97,19 @@ public class LCRCalculationService {
     }
 
     /**
-     * Calculate High Quality Liquid Assets
+     * Calculate High Quality Liquid Assets.
+     * Level 1: 100% of value. Level 2A: 85% (15% haircut). Level 2B: 50% (50% haircut).
      */
     private BigDecimal calculateHQLA(LocalDate snapshotDate) {
         String sql = """
-            SELECT SUM(hqla_level) as total_hqla
+            SELECT COALESCE(SUM(
+                market_value * CASE
+                    WHEN hqla_level = 1 THEN 1.0
+                    WHEN hqla_level = 2 THEN (1.0 - COALESCE(haircut_percentage, 0) / 100.0)
+                    WHEN hqla_level = 3 THEN (1.0 - COALESCE(haircut_percentage, 0) / 100.0)
+                    ELSE 0
+                END
+            ), 0) as total_hqla
             FROM cbs.liquidity_assets
             WHERE as_of_date = ? AND is_unencumbered = true
             """;

@@ -11,8 +11,8 @@ import com.wisetech.rras.calculationengine.repository.CalculationAuditRepository
 import com.wisetech.rras.calculationengine.repository.LoanExposureSnapshotRepository;
 import com.wisetech.rras.calculationengine.repository.MetricComponentRepository;
 import com.wisetech.rras.calculationengine.repository.RegulatoryMetricRepository;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,9 +29,17 @@ import java.util.Map;
  * Implements Basel III standardized approach with Lesotho Central Bank overrides
  */
 @Service
-@Slf4j
-@RequiredArgsConstructor
 public class RWACalculationService {
+    public RWACalculationService(LoanExposureSnapshotRepository loanRepository, MetricComponentRepository metricComponentRepository, RegulatoryMetricRepository regulatoryMetricRepository, CalculationAuditRepository auditRepository, ObjectMapper objectMapper) {
+        this.loanRepository = loanRepository;
+        this.metricComponentRepository = metricComponentRepository;
+        this.regulatoryMetricRepository = regulatoryMetricRepository;
+        this.auditRepository = auditRepository;
+        this.objectMapper = objectMapper;
+    }
+
+
+    private static final Logger log = LoggerFactory.getLogger(RWACalculationService.class);
 
     private final LoanExposureSnapshotRepository loanRepository;
     private final MetricComponentRepository metricComponentRepository;
@@ -162,11 +170,11 @@ public class RWACalculationService {
         // SME exposures treated as retail if exposure < LSL 5M
         if (customerType == CustomerCategory.SME) {
             BigDecimal smeThreshold = BigDecimal.valueOf(5_000_000); // LSL 5M
-            if (loan.getOutstandingBalance().compareTo(smeThreshold) < 0) {
+            BigDecimal balance = loan.getOutstandingBalance() != null ? loan.getOutstandingBalance() : BigDecimal.ZERO;
+            if (balance.compareTo(smeThreshold) < 0) {
                 return retailOtherRW; // 75%
-            } else {
-                return corporateRW; // 100%
             }
+            return corporateRW; // 100%
         }
 
         // Other retail exposures

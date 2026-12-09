@@ -1,0 +1,3 @@
+psycopg2-binary==2.9.11
+Faker==37.11.0
+python-dotenv==1.1.1

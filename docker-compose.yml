@@ -1,0 +1,93 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-RegulatoryReportingSystem}
+      POSTGRES_USER: ${POSTGRES_USER:-rras}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rras}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-rras} -d ${POSTGRES_DB:-RegulatoryReportingSystem}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    ports:
+      - "${RABBITMQ_PORT:-5672}:5672"
+      - "${RABBITMQ_MGMT_PORT:-15672}:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  calculation-engine:
+    build:
+      context: ./Backend/calculation_engine
+    environment:
+      DATABASE_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-RegulatoryReportingSystem}
+      DATABASE_USER: ${POSTGRES_USER:-rras}
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-rras}
+      RABBITMQ_HOST_IP: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USERNAME: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      SERVER_PORT: 8081
+      SCHEDULING_ENABLED: "false"
+    ports:
+      - "${ENGINE_PORT:-8081}:8081"
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  core-api:
+    build:
+      context: ./Backend/core_api
+    environment:
+      DATABASE_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-RegulatoryReportingSystem}
+      DATABASE_USER: ${POSTGRES_USER:-rras}
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-rras}
+      SERVER_PORT: 8080
+      CALC_ENGINE_URL: http://calculation-engine:8081
+    ports:
+      - "${API_PORT:-8080}:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+      calculation-engine:
+        condition: service_started
+
+  frontend:
+    build:
+      context: ./frontend
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"
+    depends_on:
+      - core-api
+      - calculation-engine
+
+  simulator:
+    build:
+      context: ./RealTimeDataSimulator
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_NAME: ${POSTGRES_DB:-RegulatoryReportingSystem}
+      DB_USER: ${POSTGRES_USER:-rras}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-rras}
+    depends_on:
+      db:
+        condition: service_healthy
+    profiles: ["seed"]
+    restart: "no"
+
+volumes:
+  pgdata:

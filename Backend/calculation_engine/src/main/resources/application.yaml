@@ -7,39 +7,41 @@ spring:
     import: optional:file:.env[.properties]
 
   datasource:
-    url: ${DATABASE_URL}
-    username: ${DATABASE_USER}
-    password: ${DATABASE_PASSWORD}
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/RegulatoryReportingSystem}
+    username: ${DATABASE_USER:lauren}
+    password: ${DATABASE_PASSWORD:dev}
     driver-class-name: org.postgresql.Driver
 
   jpa:
     hibernate:
-      ddl-auto: update
-    show-sql: true
+      ddl-auto: none
+    show-sql: false
     properties:
       hibernate:
         dialect: org.hibernate.dialect.PostgreSQLDialect
-
   batch:
     job:
-      enabled : false
+      enabled: false
+    jdbc:
+      initialize-schema: always
 
   rabbitmq:
-    host:  ${RABBITMQ_HOST_IP}
-    port: ${RABBITMQ_PORT}
-    username: ${RABBITMQ_USERNAME}
-    password: ${RABBITMQ_PASSWORD}
+    host: ${RABBITMQ_HOST_IP:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
     virtual-host: /
     listener:
       simple:
         acknowledge-mode: manual
         prefetch: 10
 
+server:
+  port: ${SERVER_PORT:8081}
 
 rabbitmq:
   exchange:
     calculation: calculation.exchange
-
   queue:
     calculation:
       rwa: calculation.rwa.queue
@@ -47,6 +49,36 @@ rabbitmq:
       lcr: calculation.lcr.queue
       npl: calculation.npl.queue
       ecl: calculation.ecl.queue
-
     snapshot: calculation.snapshot.queue
     notification: calculation.notification.queue
+
+scheduling:
+  enabled: ${SCHEDULING_ENABLED:false}
+  cron:
+    biweekly: ${CRON_BIWEEKLY:0 0 2 1,15 * ?}
+    monthly: ${CRON_MONTHLY:0 0 1 1 * ?}
+    annual: ${CRON_ANNUAL:0 0 0 1 1 ?}
+
+basel:
+  standard:
+    retail-mortgage-rw: 35.0
+    retail-other-rw: 75.0
+    corporate-rw: 100.0
+    sovereign-rw: 0.0
+    bank-rw: 20.0
+
+regulatory:
+  lesotho:
+    min-car: 15.0
+    min-car-tier1: 10.0
+    min-car-cet1: 8.0
+    conservation-buffer: 2.5
+    min-lcr: 100.0
+
+ecl:
+  stage1:
+    general-provision: 1.0
+  stage2:
+    specific-provision-min: 25.0
+  stage3:
+    loss-provision: 100.0

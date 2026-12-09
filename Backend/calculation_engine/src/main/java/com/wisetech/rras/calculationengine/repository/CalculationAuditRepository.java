@@ -8,10 +8,7 @@ import java.util.List;
 @Repository
 public interface CalculationAuditRepository extends JpaRepository<CalculationAudit, Long> {
 
-    List<CalculationAudit> findBySnapshotIdOrderByExecutedAtAsc(Long snapshotId);
+    List<CalculationAudit> findBySnapshotIdOrderByExecutedAtAsc(int snapshotId);
 
-    List<CalculationAudit> findBySnapshotIdAndCalculationStep(
-            Long snapshotId,
-            String calculationStep
-    );
+    List<CalculationAudit> findBySnapshotIdAndCalculationStep(int snapshotId, String calculationStep);
 }

@@ -10,8 +10,8 @@ import com.wisetech.rras.calculationengine.repository.CalculationAuditRepository
 import com.wisetech.rras.calculationengine.repository.LoanExposureSnapshotRepository;
 import com.wisetech.rras.calculationengine.repository.MetricComponentRepository;
 import com.wisetech.rras.calculationengine.repository.RegulatoryMetricRepository;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,9 +39,17 @@ import java.util.Map;
  * - Stage 3: 100% specific provision
  */
 @Service
-@Slf4j
-@RequiredArgsConstructor
 public class ECLCalculationService {
+    public ECLCalculationService(LoanExposureSnapshotRepository loanRepository, MetricComponentRepository metricComponentRepository, RegulatoryMetricRepository regulatoryMetricRepository, CalculationAuditRepository auditRepository, ObjectMapper objectMapper) {
+        this.loanRepository = loanRepository;
+        this.metricComponentRepository = metricComponentRepository;
+        this.regulatoryMetricRepository = regulatoryMetricRepository;
+        this.auditRepository = auditRepository;
+        this.objectMapper = objectMapper;
+    }
+
+
+    private static final Logger log = LoggerFactory.getLogger(ECLCalculationService.class);
 
     private final LoanExposureSnapshotRepository loanRepository;
     private final MetricComponentRepository metricComponentRepository;
@@ -136,17 +144,20 @@ public class ECLCalculationService {
      * Determine IFRS 9 staging based on loan performance
      */
     private Integer determineStage(LoanExposureSnapshot loan) {
-        // Stage 3: Credit-impaired (90+ DPD or NPL classification)
+        // Stage 3: Credit-impaired (90+ DPD or doubtful/loss)
         if (loan.getDaysPastDue() != null && loan.getDaysPastDue() >= 90) {
             return 3;
         }
-
-        if (loan.getAssetClass() != null && loan.getAssetClass().getValue().equals(AssetClassification.DOUBTFUL.toString())) {
+        if (loan.getAssetClass() != null && (loan.getAssetClass() == AssetClassification.DOUBTFUL
+                || loan.getAssetClass() == AssetClassification.LOSS)) {
             return 3;
         }
 
-        // Stage 2: Significant increase in credit risk (30+ DPD)
+        // Stage 2: Significant increase in credit risk (30+ DPD or substandard/restructured/forborne)
         if (loan.getDaysPastDue() != null && loan.getDaysPastDue() >= 30) {
+            return 2;
+        }
+        if (loan.getAssetClass() == AssetClassification.SUBSTANDARD) {
             return 2;
         }
 

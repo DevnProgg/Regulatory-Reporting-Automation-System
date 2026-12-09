@@ -1,8 +1,8 @@
 package com.wisetech.rras.calculationengine.batch;
 
 import com.wisetech.rras.calculationengine.enums.CalculationType;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.batch.core.job.Job;
 import org.springframework.batch.core.job.parameters.JobParameters;
 import org.springframework.batch.core.job.parameters.JobParametersBuilder;
@@ -19,10 +19,14 @@ import java.util.UUID;
 
 @Component
 @EnableScheduling
-@ConditionalOnProperty(name = "scheduling.enabled", havingValue = "true", matchIfMissing = true)
-@Slf4j
-@RequiredArgsConstructor
 public class ScheduledCalculationLauncher {
+    public ScheduledCalculationLauncher(JobLauncher jobLauncher, Job regulatoryCalculationJob) {
+        this.jobLauncher = jobLauncher;
+        this.regulatoryCalculationJob = regulatoryCalculationJob;
+    }
+
+
+    private static final Logger log = LoggerFactory.getLogger(ScheduledCalculationLauncher.class);
 
     private final JobLauncher jobLauncher;
     private final Job regulatoryCalculationJob;

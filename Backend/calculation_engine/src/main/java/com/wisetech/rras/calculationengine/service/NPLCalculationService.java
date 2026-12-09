@@ -8,8 +8,8 @@ import com.wisetech.rras.calculationengine.enums.AssetClassification;
 import com.wisetech.rras.calculationengine.repository.CalculationAuditRepository;
 import com.wisetech.rras.calculationengine.repository.LoanExposureSnapshotRepository;
 import com.wisetech.rras.calculationengine.repository.RegulatoryMetricRepository;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,9 +32,16 @@ import java.util.Map;
  * - Loss: 180+ DPD
  */
 @Service
-@Slf4j
-@RequiredArgsConstructor
 public class NPLCalculationService {
+    public NPLCalculationService(LoanExposureSnapshotRepository loanRepository, RegulatoryMetricRepository regulatoryMetricRepository, CalculationAuditRepository auditRepository, ObjectMapper objectMapper) {
+        this.loanRepository = loanRepository;
+        this.regulatoryMetricRepository = regulatoryMetricRepository;
+        this.auditRepository = auditRepository;
+        this.objectMapper = objectMapper;
+    }
+
+
+    private static final Logger log = LoggerFactory.getLogger(NPLCalculationService.class);
 
     private final LoanExposureSnapshotRepository loanRepository;
     private final RegulatoryMetricRepository regulatoryMetricRepository;
@@ -58,26 +65,28 @@ public class NPLCalculationService {
         int nplCount = 0;
 
         for (LoanExposureSnapshot loan : allLoans) {
-            BigDecimal balance = loan.getOutstandingBalance();
+            BigDecimal balance = loan.getOutstandingBalance() != null ? loan.getOutstandingBalance() : BigDecimal.ZERO;
             totalLoans = totalLoans.add(balance);
             totalCount++;
 
             AssetClassification classification = loan.getAssetClass();
+            int dpd = loan.getDaysPastDue() != null ? loan.getDaysPastDue() : 0;
 
-            if (loan.getDaysPastDue() >= 90) {
+            if (dpd >= 90 || classification == AssetClassification.SUBSTANDARD
+                    || classification == AssetClassification.DOUBTFUL
+                    || classification == AssetClassification.LOSS) {
                 nplLoans = nplLoans.add(balance);
                 nplCount++;
 
-                switch (classification) {
-                    case SUBSTANDARD:
-                        substandardLoans = substandardLoans.add(balance);
-                        break;
-                    case DOUBTFUL:
-                        doubtfulLoans = doubtfulLoans.add(balance);
-                        break;
-                    case LOSS:
-                        lossLoans = lossLoans.add(balance);
-                        break;
+                if (classification == AssetClassification.SUBSTANDARD) {
+                    substandardLoans = substandardLoans.add(balance);
+                } else if (classification == AssetClassification.DOUBTFUL) {
+                    doubtfulLoans = doubtfulLoans.add(balance);
+                } else if (classification == AssetClassification.LOSS) {
+                    lossLoans = lossLoans.add(balance);
+                } else {
+                    // 90+ DPD but not yet classified; count as substandard bucket
+                    substandardLoans = substandardLoans.add(balance);
                 }
             }
         }
